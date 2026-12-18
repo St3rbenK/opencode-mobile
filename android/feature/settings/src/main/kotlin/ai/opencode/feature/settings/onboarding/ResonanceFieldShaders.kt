@@ -106,3 +106,126 @@ half4 main(float2 fragCoord) {
     return half4(layer * alpha);
 }
 """
+
+/**
+ * The ground above ported to GLSL ES 3.0 for Android 12 (docs/android-12-support.md §10.2):
+ * identical maths, renamed types, and `main` reads `gl_FragCoord` with the Y flipped to the
+ * AGSL top-left origin. The output stays premultiplied.
+ */
+internal const val RESONANCE_GROUND_GLSL = """
+#version 300 es
+precision highp float;
+
+uniform float k;
+uniform vec2 mc;
+uniform float dark;
+uniform float wc;
+uniform float we;
+uniform float vis;
+uniform float ground;
+uniform vec3 paper;
+uniform vec3 ember;
+uniform vec2 uSize;
+
+out vec4 fragColor;
+
+float ign(vec2 p) {
+    return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
+}
+
+void main() {
+    vec2 fragCoord = vec2(gl_FragCoord.x, uSize.y - gl_FragCoord.y);
+    vec2 p = fragCoord / k;
+    float rm = length(p - mc);
+    float pool = exp(-rm * rm / (165.0 * 165.0)) * vis;
+    vec3 col = paper;
+    col += mix(vec3(0.03, 0.03, 0.028), vec3(0.040, 0.040, 0.046), dark) * pool * (1.0 + 0.5 * wc);
+    col = mix(col, ember, we * pool * mix(0.05, 0.035, dark));
+    col += vec3((ign(fragCoord) + ign(fragCoord + vec2(47.0, 17.0)) - 1.0) / 255.0);
+    fragColor = vec4(clamp(col, 0.0, 1.0) * ground, ground);
+}
+"""
+
+/**
+ * The mark above ported to GLSL ES 3.0 for Android 12: identical maths, renamed types, and
+ * `main` rebuilds the field-space `fragCoord` from the pass's origin ([uOrigin], px) and the
+ * Y-flipped `gl_FragCoord`. Premultiplied output.
+ */
+internal const val RESONANCE_MARK_GLSL = """
+#version 300 es
+precision highp float;
+
+uniform float k;
+uniform vec2 mc;
+uniform float mu;
+uniform float dark;
+uniform float wp;
+uniform float wc;
+uniform float we;
+uniform float vis;
+uniform float tc;
+uniform float te;
+uniform float phase;
+uniform float breath;
+uniform float alpha;
+uniform vec3 ember;
+uniform vec2 uSize;
+uniform vec2 uOrigin;
+
+out vec4 fragColor;
+
+float sat(float x) { return clamp(x, 0.0, 1.0); }
+
+float sdBox(vec2 p, vec2 b) {
+    vec2 d = abs(p) - b;
+    return length(max(d, vec2(0.0))) + min(max(d.x, d.y), 0.0);
+}
+
+float ign(vec2 p) {
+    return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
+}
+
+vec4 over(vec4 layer, vec3 color, float a) {
+    return vec4(color * a, a) + layer * (1.0 - a);
+}
+
+void main() {
+    vec2 fragCoord = uOrigin + vec2(gl_FragCoord.x, uSize.y - gl_FragCoord.y);
+    vec2 p = fragCoord / k;
+    float uu = mu * (1.0 + 0.03 * wc * exp(-tc * 6.0) * sin(tc * 15.0));
+    vec2 q = p - mc - vec2(we * 3.0 * exp(-te * 7.0) * sin(te * 36.0), 0.0);
+    float od = sdBox(q, vec2(2.0 * uu, 2.5 * uu));
+    float hd = sdBox(q, vec2(uu, 1.5 * uu));
+    float fd = max(od, -hd);
+    float bd = sdBox(q - vec2(0.0, 0.5 * uu), vec2(uu));
+    float away = max(od, 0.0);
+
+    vec4 layer = vec4(0.0);
+    float flash = exp(-tc * 1.4);
+    float bloom = wc * (0.085 + 0.2 * flash) * exp(-away / (1.5 * uu));
+    layer = over(layer, mix(vec3(1.0), vec3(0.92, 0.93, 1.0), dark), sat(bloom) * vis);
+    layer = over(layer, ember, we * 0.12 * exp(-away / (1.3 * uu)) * vis);
+    layer = over(layer, vec3(1.0, 1.0, 1.0), 0.05 * exp(-away / 7.0) * dark * vis);
+
+    float ty = sat(q.y / (5.0 * uu) + 0.5);
+    vec3 frame = mix(mix(vec3(0.118, 0.118, 0.129), vec3(0.067, 0.067, 0.075), ty),
+                     mix(vec3(0.972, 0.972, 0.98), vec3(0.875, 0.875, 0.9), ty), dark);
+    float hair = sat(0.5 - (q.y + 2.5 * uu - 0.5) * k);
+    frame = mix(frame, mix(vec3(0.30, 0.30, 0.33), vec3(1.0), dark), hair);
+    frame = mix(frame, mix(vec3(0.26, 0.26, 0.28), vec3(0.70, 0.70, 0.73), dark), wc * 0.6);
+
+    vec3 rest = mix(vec3(0.80, 0.80, 0.81), vec3(0.30, 0.30, 0.315), dark) * (1.0 + 0.05 * sin(breath));
+    vec3 silver = mix(vec3(0.42, 0.42, 0.44), vec3(0.72, 0.72, 0.75), dark);
+    float pbreath = 0.48 + 0.42 * (0.5 + 0.5 * sin(phase * 1.1));
+    vec3 lit = mix(vec3(0.067, 0.067, 0.075), vec3(1.0), dark);
+    vec3 block = mix(rest, silver, wp * pbreath);
+    block = mix(block, lit, wc);
+    block = mix(block, ember * (0.94 + 0.06 * sin(breath * 1.6)), we);
+    layer = over(layer, block, sat(0.5 - bd * k) * vis);
+    layer = over(layer, frame, sat(0.5 - fd * k) * vis);
+
+    vec3 dither = vec3((ign(fragCoord) + ign(fragCoord + vec2(47.0, 17.0)) - 1.0) / 255.0);
+    layer.rgb = clamp(layer.rgb + dither * layer.a, 0.0, layer.a);
+    fragColor = layer * alpha;
+}
+"""

@@ -5,7 +5,6 @@ import ai.opencode.core.haptics.FieldHapticEvent
 import ai.opencode.core.haptics.HapticsClient
 import ai.opencode.core.motion.rememberReduceMotion
 import ai.opencode.core.ui.OpenCodeTheme
-import android.graphics.RuntimeShader
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Spacer
@@ -295,6 +294,7 @@ fun ResonanceFieldView(scene: ResonanceFieldScene, input: ResonanceFieldInput, m
     val reduceMotion = rememberReduceMotion()
     val isDark = OpenCodeTheme.colors.isDark
     val renderer = remember { ResonanceFieldRenderer() }
+    val layer = remember { ResonanceFieldLayer() }
     val currentScene by rememberUpdatedState(scene)
     val currentDark by rememberUpdatedState(isDark)
     // The latest frame's time (ns), written by the loop and read only while drawing.
@@ -310,7 +310,7 @@ fun ResonanceFieldView(scene: ResonanceFieldScene, input: ResonanceFieldInput, m
         if (input.wake == null) input.wake = { wake.trySend(Unit) }
     }
     LaunchedEffect(scene, isDark, reduceMotion) { wake.trySend(Unit) }
-    DisposableEffect(renderer) { onDispose { renderer.release() } }
+    DisposableEffect(renderer, layer) { onDispose { layer.close(); renderer.release() } }
     LaunchedEffect(resumed) {
         if (!resumed) return@LaunchedEffect
         renderer.resetClock()
@@ -329,15 +329,12 @@ fun ResonanceFieldView(scene: ResonanceFieldScene, input: ResonanceFieldInput, m
             .fillMaxSize()
             .clearAndSetSemantics { }
             .drawWithCache {
-                val ground = RuntimeShader(ResonanceGroundShaderSource)
-                val mark = RuntimeShader(ResonanceMarkShaderSource)
                 onDrawBehind {
                     val nanos = frameNanos.longValue
                     renderer.isDark = currentDark
                     renderer.draw(
                         drawContext.canvas.nativeCanvas,
-                        ground,
-                        mark,
+                        layer,
                         currentScene,
                         if (nanos == 0L) System.nanoTime() / 1e9 else nanos / 1e9,
                         size.width,

@@ -17,6 +17,8 @@ import android.app.appsearch.RemoveByDocumentIdRequest
 import android.app.appsearch.SearchSpec
 import android.app.appsearch.SetSchemaRequest
 import android.content.Context
+import android.os.Build
+import androidx.annotation.RequiresApi
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -49,7 +51,10 @@ internal object SystemSearchIndex {
     private var session: AppSearchSession? = null
 
     /** Indexes what changed and removes what left the list (a deletion, or a session that aged out of it). */
+    @RequiresApi(Build.VERSION_CODES.TIRAMISU)
     suspend fun index(context: Context, server: SessionDirectory.Server, previous: SessionDirectory.Server?) = lock.withLock {
+        // AppSearch is platform API only from 33; touching these classes below it throws.
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return@withLock
         val current = server.sessions.mapTo(HashSet()) { it.id }
         val removed = previous?.sessions.orEmpty().map { it.id }.filter { it !in current }
         val unchanged = previous?.sessions.orEmpty().toSet()
@@ -71,7 +76,9 @@ internal object SystemSearchIndex {
     }
 
     /** Removes a forgotten server's sessions. */
+    @RequiresApi(Build.VERSION_CODES.TIRAMISU)
     suspend fun remove(context: Context, serverKey: String) = lock.withLock {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return@withLock
         val session = session(context) ?: return@withLock
         val spec = SearchSpec.Builder().addFilterNamespaces(serverKey).build()
         val result = suspendCancellableCoroutine { continuation ->
@@ -88,6 +95,7 @@ internal object SystemSearchIndex {
         "${SystemAction.URL_SCHEME}://session/${encode(sessionID)}?server=${encode(serverKey)}"
 
     /** Titles and project names only. */
+    @RequiresApi(Build.VERSION_CODES.TIRAMISU)
     internal fun document(session: SessionDirectory.Session, serverKey: String): GenericDocument {
         val url = url(serverKey, session.id)
         val open = GenericDocument.Builder<GenericDocument.Builder<*>>(serverKey, "${identifier(serverKey, session.id)}#open", POTENTIAL_ACTION)
@@ -102,6 +110,7 @@ internal object SystemSearchIndex {
             .build()
     }
 
+    @RequiresApi(Build.VERSION_CODES.TIRAMISU)
     private suspend fun session(context: Context): AppSearchSession? {
         session?.let { return it }
         val manager = context.getSystemService(AppSearchManager::class.java) ?: return null
@@ -115,7 +124,7 @@ internal object SystemSearchIndex {
             return null
         }
         val schema = suspendCancellableCoroutine { continuation ->
-            opened.setSchema(schemaRequest, executor, executor) { result -> continuation.resume(result) }
+            opened.setSchema(schemaRequest(), executor, executor) { result -> continuation.resume(result) }
         }
         if (!schema.isSuccess) {
             AppLog.app.debug { "System search schema rejected code=${schema.resultCode}" }
@@ -126,7 +135,8 @@ internal object SystemSearchIndex {
         return opened
     }
 
-    private val schemaRequest: SetSchemaRequest by lazy {
+    @RequiresApi(Build.VERSION_CODES.TIRAMISU)
+    private fun schemaRequest(): SetSchemaRequest {
         fun string(name: String, indexed: Boolean, repeated: Boolean = false) =
             AppSearchSchema.StringPropertyConfig.Builder(name)
                 .setCardinality(if (repeated) AppSearchSchema.PropertyConfig.CARDINALITY_REPEATED else AppSearchSchema.PropertyConfig.CARDINALITY_OPTIONAL)
@@ -159,9 +169,10 @@ internal object SystemSearchIndex {
             .build()
         // Displayed by the system is the default; incompatible changes from an earlier build
         // drop the old documents, which the next publish indexes again.
-        SetSchemaRequest.Builder().addSchemas(thing, action).setForceOverride(true).build()
+        return SetSchemaRequest.Builder().addSchemas(thing, action).setForceOverride(true).build()
     }
 
+    @RequiresApi(Build.VERSION_CODES.TIRAMISU)
     private suspend fun batch(what: String, call: (BatchResultCallback<String, Void>) -> Unit) {
         val failures = suspendCancellableCoroutine { continuation ->
             call(object : BatchResultCallback<String, Void> {
@@ -177,5 +188,9 @@ internal object SystemSearchIndex {
         if (failures != 0) AppLog.app.debug { "System search $what failed count=$failures" }
     }
 
-    private fun encode(value: String): String = URLEncoder.encode(value, Charsets.UTF_8).replace("+", "%20")
+    private fun encode(value: String): String {
+        // The Charset overload is API 33; the named-charset one is API 1 and identical here.
+        @Suppress("DEPRECATION")
+        return URLEncoder.encode(value, "UTF-8").replace("+", "%20")
+    }
 }

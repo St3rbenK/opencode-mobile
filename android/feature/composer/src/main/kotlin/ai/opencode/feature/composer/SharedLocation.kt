@@ -27,6 +27,7 @@ import android.content.res.Configuration
 import android.location.Address
 import android.location.Geocoder
 import android.location.Location
+import android.os.Build
 import android.location.LocationListener
 import android.location.LocationManager
 import android.location.LocationRequest
@@ -377,7 +378,7 @@ private object LiveLocation {
         return location
     }
 
-    @Suppress("MissingPermission") // Checked in current().
+    @Suppress("MissingPermission", "DEPRECATION") // Permission checked in current(); classic updates are the pre-31 fallback.
     private fun updates(context: Context, manager: LocationManager) = callbackFlow {
         val providers = listOf(LocationManager.FUSED_PROVIDER, LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
             .filter { it in manager.allProviders && manager.isProviderEnabled(it) }
@@ -386,10 +387,17 @@ private object LiveLocation {
             return@callbackFlow
         }
         val listener = LocationListener { trySend(it) }
-        val request = LocationRequest.Builder(1_000L).setQuality(LocationRequest.QUALITY_HIGH_ACCURACY).build()
-        val executor: Executor = context.mainExecutor
-        for (provider in providers) {
-            runCatching { manager.requestLocationUpdates(provider, request, executor, listener) }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val request = LocationRequest.Builder(1_000L).setQuality(LocationRequest.QUALITY_HIGH_ACCURACY).build()
+            val executor: Executor = context.mainExecutor
+            for (provider in providers) {
+                runCatching { manager.requestLocationUpdates(provider, request, executor, listener) }
+            }
+        } else {
+            // The LocationRequest builder is API 31; below it the classic interval overload.
+            for (provider in providers) {
+                runCatching { manager.requestLocationUpdates(provider, 1_000L, 0f, listener, context.mainLooper) }
+            }
         }
         awaitClose { manager.removeUpdates(listener) }
     }
@@ -420,18 +428,29 @@ private object LiveLocation {
     private suspend fun reverseGeocode(context: Context, fix: Location): Address? {
         if (!Geocoder.isPresent()) return null
         return withTimeoutOrNull(geocodeTimeout) {
-            suspendCancellableCoroutine { continuation ->
-                runCatching {
-                    Geocoder(context).getFromLocation(fix.latitude, fix.longitude, 1, object : Geocoder.GeocodeListener {
-                        override fun onGeocode(addresses: MutableList<Address>) {
-                            if (continuation.isActive) continuation.resume(addresses.firstOrNull())
-                        }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                suspendCancellableCoroutine { continuation ->
+                    runCatching {
+                        Geocoder(context).getFromLocation(fix.latitude, fix.longitude, 1, object : Geocoder.GeocodeListener {
+                            override fun onGeocode(addresses: MutableList<Address>) {
+                                if (continuation.isActive) continuation.resume(addresses.firstOrNull())
+                            }
 
-                        override fun onError(errorMessage: String?) {
-                            if (continuation.isActive) continuation.resume(null)
-                        }
-                    })
-                }.onFailure { if (continuation.isActive) continuation.resume(null) }
+                            override fun onError(errorMessage: String?) {
+                                if (continuation.isActive) continuation.resume(null)
+                            }
+                        })
+                    }.onFailure { if (continuation.isActive) continuation.resume(null) }
+                }
+            } else {
+                // The listener overload is API 33; below it the call is blocking (API 1),
+                // so it runs off the main thread.
+                withContext(Dispatchers.IO) {
+                    runCatching {
+                        @Suppress("DEPRECATION")
+                        Geocoder(context).getFromLocation(fix.latitude, fix.longitude, 1)?.firstOrNull()
+                    }.getOrNull()
+                }
             }
         }
     }

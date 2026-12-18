@@ -20,7 +20,8 @@ Release) arrives as a Play update. Details in [docs/releasing.md](docs/releasing
 
 **Sideload instead:** every release has an APK on its
 [GitHub release](https://github.com/anomalyco/opencode-mobile/releases/latest). It runs on
-Android 13 or newer.
+Android 11 or newer (AGSL shaders and dictation fall back below Android 13; see
+[docs/android-12-support.md](docs/android-12-support.md)).
 
 1. On your phone, open
    [opencode-android.apk](https://github.com/anomalyco/opencode-mobile/releases/latest/download/opencode-android.apk).

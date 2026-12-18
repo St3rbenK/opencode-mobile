@@ -35,7 +35,7 @@ class HomeWidgetLabActivity : Activity() {
         super.onCreate(savedInstanceState)
         val name = intent.getStringExtra("widget") ?: return finish()
         HomeWidgetFixtures.named(intent.getStringExtra("fixture"))?.let { fixture -> HomeWidgetStore.update(this) { fixture } }
-        val home = HomeWidgets::class.java.packageName
+        val home = HomeWidgets::class.java.name.substringBeforeLast('.')
         if (intent.getBooleanExtra("pin", false)) {
             AppWidgetManager.getInstance(this).requestPinAppWidget(ComponentName(this, "$home.${name}WidgetReceiver"), null, null)
             return finish()

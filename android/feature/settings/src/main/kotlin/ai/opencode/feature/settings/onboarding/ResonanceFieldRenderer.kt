@@ -4,7 +4,6 @@ import ai.opencode.core.tuning.AnimationTimeScale
 import ai.opencode.core.tuning.TunableSpring
 import android.graphics.Canvas
 import android.graphics.Paint
-import android.graphics.RuntimeShader
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.exp
@@ -106,8 +105,6 @@ internal class ResonanceFieldRenderer {
     private var shown = frames[0]
     private var worker: ResonanceFieldWorker? = null
     private val needlePaint = Paint()
-    private val groundPaint = Paint()
-    private val markPaint = Paint()
 
     /**
      * Reduce Motion stops time; a field whose springs have settled and whose finger is up draws
@@ -368,8 +365,7 @@ internal class ResonanceFieldRenderer {
      */
     fun draw(
         canvas: Canvas,
-        ground: RuntimeShader,
-        mark: RuntimeShader,
+        shaders: ResonanceFieldShaders,
         scene: ResonanceFieldScene,
         now: Double,
         width: Float,
@@ -405,7 +401,7 @@ internal class ResonanceFieldRenderer {
             }
         }
         val frame = shown
-        if (frame.hasContent) drawFrame(canvas, frame, ground, mark, width, height)
+        if (frame.hasContent) drawFrame(canvas, frame, shaders, width, height)
     }
 
     /** Stops the worker thread. */
@@ -414,24 +410,13 @@ internal class ResonanceFieldRenderer {
         worker = null
     }
 
-    private fun drawFrame(canvas: Canvas, frame: ResonanceFieldFrame, ground: RuntimeShader, mark: RuntimeShader, width: Float, height: Float) {
+    private fun drawFrame(canvas: Canvas, frame: ResonanceFieldFrame, shaders: ResonanceFieldShaders, width: Float, height: Float) {
         val c = frame.cells
         val k = frame.density
-        val dark = frame.dark
         val wc = ResonanceFieldCells.sat(c.wc)
         val we = ResonanceFieldCells.sat(c.we)
         if (frame.over < 1f) {
-            ground.setFloatUniform("k", k)
-            ground.setFloatUniform("mc", c.markX, c.markY)
-            ground.setFloatUniform("dark", dark)
-            ground.setFloatUniform("wc", wc)
-            ground.setFloatUniform("we", we)
-            ground.setFloatUniform("vis", frame.visible)
-            ground.setFloatUniform("ground", 1f - frame.over)
-            ground.setFloatUniform("paper", frame.paperR, frame.paperG, frame.paperB)
-            ground.setFloatUniform("ember", frame.emberR, frame.emberG, frame.emberB)
-            groundPaint.shader = ground
-            canvas.drawRect(0f, 0f, width, height, groundPaint)
+            shaders.drawGround(canvas, frame, width, height, k, wc, we)
         }
 
         if (frame.vertexCount > 0) {
@@ -453,26 +438,11 @@ internal class ResonanceFieldRenderer {
 
         val markAlpha = frame.visible * (1f - frame.over)
         if (markAlpha > 0.002f) {
-            mark.setFloatUniform("k", k)
-            mark.setFloatUniform("mc", c.markX, c.markY)
-            mark.setFloatUniform("mu", MU.toFloat())
-            mark.setFloatUniform("dark", dark)
-            mark.setFloatUniform("wp", ResonanceFieldCells.sat(c.wp))
-            mark.setFloatUniform("wc", wc)
-            mark.setFloatUniform("we", we)
-            mark.setFloatUniform("vis", 1f)
-            mark.setFloatUniform("tc", c.sinceConnected)
-            mark.setFloatUniform("te", c.sinceError)
-            mark.setFloatUniform("phase", c.markPhase)
-            mark.setFloatUniform("breath", c.breathPhase)
-            mark.setFloatUniform("alpha", markAlpha)
-            mark.setFloatUniform("ember", frame.emberR, frame.emberG, frame.emberB)
-            markPaint.shader = mark
             val cx = c.markX * k
             val cy = c.markY * k
             val reachX = (2f * MU.toFloat() + MARK_GLOW) * k
             val reachY = (2.5f * MU.toFloat() + MARK_GLOW) * k
-            canvas.drawRect(cx - reachX, cy - reachY, cx + reachX, cy + reachY, markPaint)
+            shaders.drawMark(canvas, frame, k, wc, we, markAlpha, cx, cy, reachX, reachY)
         }
     }
 
